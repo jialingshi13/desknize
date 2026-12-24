@@ -64,27 +64,37 @@ def test_build_plan_skips_folders_hidden_and_system_files(tmp_path: Path) -> Non
     assert [item.src.name for item in items] == ["keep.pdf"]
 
 
-def test_list_folders_sorted_and_includes_managed(tmp_path: Path) -> None:
+def test_list_folders_sorted_by_edit_date_and_includes_managed(tmp_path: Path) -> None:
     desktop = tmp_path / "Desktop"
     desktop.mkdir()
-    (desktop / "Work").mkdir()
-    (desktop / "archive").mkdir()
-    (desktop / "图片").mkdir()
+    older = desktop / "Work"
+    newer = desktop / "archive"
+    newest = desktop / "图片"
+    older.mkdir()
+    newer.mkdir()
+    newest.mkdir()
     (desktop / ".hidden_dir").mkdir()
     (desktop / "photo.jpg").write_bytes(b"img")
+    os.utime(older, (1_700_000_000, 1_700_000_000))
+    os.utime(newer, (1_700_000_100, 1_700_000_100))
+    os.utime(newest, (1_700_000_200, 1_700_000_200))
 
     from desktop_organizer.planner import list_folders
 
     names = [path.name for path in list_folders(desktop)]
-    assert names == ["archive", "Work", "图片"]
+    assert names == ["图片", "archive", "Work"]
 
 
-def test_list_shortcuts_sorted_and_not_moved(tmp_path: Path) -> None:
+def test_list_shortcuts_sorted_by_edit_date_and_not_moved(tmp_path: Path) -> None:
     desktop = tmp_path / "Desktop"
     desktop.mkdir()
-    (desktop / "b.lnk").write_bytes(b"b")
-    (desktop / "A.lnk").write_bytes(b"a")
+    older = desktop / "b.lnk"
+    newer = desktop / "A.lnk"
+    older.write_bytes(b"b")
+    newer.write_bytes(b"a")
     (desktop / "photo.jpg").write_bytes(b"img")
+    os.utime(older, (1_700_000_000, 1_700_000_000))
+    os.utime(newer, (1_700_000_100, 1_700_000_100))
 
     from desktop_organizer.planner import list_shortcuts
 

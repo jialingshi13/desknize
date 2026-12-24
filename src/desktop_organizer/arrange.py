@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from desktop_organizer.planner import path_key
+from desktop_organizer.planner import path_key, sort_by_edit_date
 
 SVSI_POSITIONITEM = 0x00000200
 FWF_AUTOARRANGE = 0x00000001
@@ -18,8 +18,8 @@ SHGDN_FORPARSING = 0x8000
 
 
 def stay_order(shortcuts: list[Path], folders: list[Path]) -> list[Path]:
-    """先快捷方式、再文件夹，各组按名称排序。"""
-    return _sorted_paths(shortcuts) + _sorted_paths(folders)
+    """先快捷方式、再文件夹，各组按编辑日期排序。"""
+    return sort_by_edit_date(shortcuts) + sort_by_edit_date(folders)
 
 
 def group_icon_names(
@@ -79,10 +79,6 @@ def arrange_desktop_icons(shortcuts: list[Path], folders: list[Path]) -> int:
         return 0
 
 
-def _sorted_paths(paths: list[Path]) -> list[Path]:
-    return sorted(paths, key=lambda path: path.name.casefold())
-
-
 def _aliases(path: Path) -> set[str]:
     aliases = {path.name.casefold(), path.stem.casefold()}
     try:
@@ -103,7 +99,7 @@ def _match_indices(
     lowered = [name.casefold() for name in names]
     parsed = [(item.casefold() if item else "") for item in (parsing_paths or [None] * len(names))]
     indices: list[int] = []
-    for path in _sorted_paths(targets):
+    for path in sort_by_edit_date(targets):
         aliases = _aliases(path)
         found = None
         for i in unused:

@@ -123,6 +123,18 @@ def path_key(path: Path) -> str:
     return normalized
 
 
+def path_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def sort_by_edit_date(paths: list[Path]) -> list[Path]:
+    """最近编辑的在前；时间相同则按名称。"""
+    return sorted(paths, key=lambda path: (-path_mtime(path), path.name.casefold()))
+
+
 def unique_path(dest: Path, reserved: set[str]) -> Path:
     """若目标已存在或已被本轮计划占用，则追加 (2)、(3) 后缀。"""
     if path_key(dest) not in reserved and not dest.exists():
@@ -152,8 +164,7 @@ def list_shortcuts(desktop: Path, extra_skip_names: set[str] | None = None) -> l
             continue
         if is_shortcut(entry):
             shortcuts.append(entry)
-    shortcuts.sort(key=lambda path: path.name.lower())
-    return shortcuts
+    return sort_by_edit_date(shortcuts)
 
 
 def list_folders(desktop: Path) -> list[Path]:
@@ -171,8 +182,7 @@ def list_folders(desktop: Path) -> list[Path]:
             continue
         if entry.is_dir():
             folders.append(entry)
-    folders.sort(key=lambda path: path.name.lower())
-    return folders
+    return sort_by_edit_date(folders)
 
 
 def build_plan(desktop: Path, extra_skip_names: set[str] | None = None) -> list[PlanItem]:

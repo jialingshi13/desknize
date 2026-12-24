@@ -309,7 +309,7 @@ class OrganizerApp(tk.Tk):
             f"{files} 个文件 · {len(self.shortcuts)} 个快捷方式 · {len(self.folders)} 个文件夹"
         )
         if load_undo_log() is None:
-            self.status_var.set("文件按类型收纳；快捷方式在前，文件夹随后。")
+            self.status_var.set("文件按类型收纳；快捷方式在前，文件夹随后，组内按编辑日期排列。")
         else:
             self.status_var.set("可以继续整理，或撤销上次操作。")
 
