@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import json
+import time
+
 from desktop_organizer.classifier import classify, is_shortcut
 
 UNKNOWN_DATE = "未知日期"
@@ -150,21 +153,55 @@ def unique_path(dest: Path, reserved: set[str]) -> Path:
         n += 1
 
 
+def public_desktop() -> Path | None:
+    public = Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop"
+    return public if public.is_dir() else None
+
+
+def shortcut_scan_roots(desktop: Path) -> list[Path]:
+    """用户桌面；整理真实桌面时同时包含公用桌面上的应用快捷方式。"""
+    roots = [desktop]
+    try:
+        is_user_desktop = desktop.resolve() == discover_desktop().resolve()
+    except OSError:
+        is_user_desktop = False
+    public = public_desktop()
+    if is_user_desktop and public is not None:
+        try:
+            if public.resolve() != desktop.resolve():
+                roots.append(public)
+        except OSError:
+            roots.append(public)
+    return roots
+
+
 def list_shortcuts(desktop: Path, extra_skip_names: set[str] | None = None) -> list[Path]:
     """桌面根目录中的快捷方式，不移动，只用于排列。"""
     if not desktop.is_dir():
         return []
-    try:
-        entries = list(desktop.iterdir())
-    except OSError:
-        return []
     shortcuts: list[Path] = []
-    for entry in entries:
-        if should_skip(entry, extra_skip_names):
+    entries: list[Path] = []
+    for root in shortcut_scan_roots(desktop):
+        try:
+            root_entries = list(root.iterdir())
+        except OSError:
             continue
-        if is_shortcut(entry):
-            shortcuts.append(entry)
-    return sort_by_edit_date(shortcuts)
+        entries.extend(root_entries)
+        for entry in root_entries:
+            if should_skip(entry, extra_skip_names):
+                continue
+            if is_shortcut(entry):
+                shortcuts.append(entry)
+    ordered = sort_by_edit_date(shortcuts)
+    # #region agent log
+    try:
+        others = [entry.name for entry in entries if entry.is_file() and not is_shortcut(entry) and not should_skip(entry)]
+        with open(r"c:\Users\weiyi\Documents\GitHub\desknize\.cursor\debug-f0ca45.log", "a", encoding="utf-8") as _f:
+            _f.write(json.dumps({"sessionId": "f0ca45", "runId": "pre-fix", "hypothesisId": "D", "location": "planner.py:list_shortcuts", "message": "shortcut scan", "data": {"desktop": str(desktop), "shortcuts": [p.name for p in ordered], "nonShortcutFiles": others}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    # #endregion
+    return ordered
 
 
 def list_folders(desktop: Path) -> list[Path]:

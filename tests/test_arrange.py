@@ -39,6 +39,19 @@ def test_grid_positions_fill_columns() -> None:
     ]
 
 
+def test_grid_positions_fill_rows() -> None:
+    points = grid_positions(
+        5, origin=(0, 0), spacing=(75, 80), rows=3, direction="horizontal", cols=3
+    )
+    assert points == [
+        (0, 0),
+        (75, 0),
+        (150, 0),
+        (0, 80),
+        (75, 80),
+    ]
+
+
 def test_match_indices_uses_stem_for_shortcuts() -> None:
     names = ["Chrome", "Work", "Notes"]
     targets = [Path("chrome.lnk"), Path("Work")]

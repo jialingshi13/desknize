@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
 from desktop_organizer.app_shortcut import ensure_app_shortcut
-from desktop_organizer.arrange import arrange_desktop_icons
+from desktop_organizer.arrange import arrange_desktop_icons, enable_dpi_awareness
 from desktop_organizer.mover import execute, load_undo_log, undo_last
 from desktop_organizer.planner import (
     PlanItem,
@@ -22,6 +24,12 @@ from desktop_organizer.planner import (
     summarize,
 )
 from desktop_organizer.searcher import SearchHit, search_files
+from desktop_organizer.settings import (
+    LAYOUT_HORIZONTAL,
+    LAYOUT_VERTICAL,
+    load_layout,
+    save_layout,
+)
 
 BG = "#111111"
 CARD = "#1A1B16"
@@ -100,9 +108,19 @@ class OrganizerApp(tk.Tk):
         super().__init__()
         self.title("桌面整理")
         self.configure(bg=BG)
-        self.geometry("420x740")
-        self.minsize(380, 640)
-        self.maxsize(520, 980)
+        scale = 1.0
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                dpi = int(ctypes.windll.user32.GetDpiForSystem())
+                scale = max(1.0, dpi / 96.0)
+                self.tk.call("tk", "scaling", dpi / 72.0)
+            except Exception:
+                scale = 1.0
+        self.geometry(f"{int(420 * scale)}x{int(740 * scale)}")
+        self.minsize(int(380 * scale), int(640 * scale))
+        self.maxsize(int(520 * scale), int(980 * scale))
 
         self.family = _pick_font_family(self)
         self._apply_theme()
@@ -113,6 +131,8 @@ class OrganizerApp(tk.Tk):
         self.shortcuts: list[Path] = []
         self.folders: list[Path] = []
         self._hits: list[SearchHit] = []
+        self.layout = load_layout()
+        self._layout_buttons: dict[str, tk.Label] = {}
 
         self._build()
         self.after(200, self._first_run_shortcut)
@@ -172,8 +192,8 @@ class OrganizerApp(tk.Tk):
 
     def _build(self) -> None:
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=5)
-        self.rowconfigure(3, weight=1)
+        self.rowconfigure(3, weight=5)
+        self.rowconfigure(4, weight=1)
 
         header = tk.Frame(self, bg=BG)
         header.grid(row=0, column=0, sticky="ew", padx=22, pady=(18, 2))
@@ -207,8 +227,29 @@ class OrganizerApp(tk.Tk):
             anchor="w",
         ).grid(row=1, column=0, sticky="ew", padx=22, pady=(2, 6))
 
+        layout_row = tk.Frame(self, bg=BG)
+        layout_row.grid(row=2, column=0, sticky="ew", padx=22, pady=(0, 6))
+        layout_row.columnconfigure(1, weight=1)
+        layout_row.columnconfigure(2, weight=1)
+        tk.Label(
+            layout_row,
+            text="排列",
+            bg=BG,
+            fg=MUTED,
+            font=self._font(10, "bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 10))
+        self._layout_buttons[LAYOUT_VERTICAL] = self._layout_choice(
+            layout_row, "竖排", LAYOUT_VERTICAL
+        )
+        self._layout_buttons[LAYOUT_VERTICAL].grid(row=0, column=1, sticky="ew", padx=(0, 6))
+        self._layout_buttons[LAYOUT_HORIZONTAL] = self._layout_choice(
+            layout_row, "横排", LAYOUT_HORIZONTAL
+        )
+        self._layout_buttons[LAYOUT_HORIZONTAL].grid(row=0, column=2, sticky="ew")
+        self._refresh_layout_buttons()
+
         buttons = tk.Frame(self, bg=BG)
-        buttons.grid(row=2, column=0, sticky="nsew", padx=22, pady=(2, 6))
+        buttons.grid(row=3, column=0, sticky="nsew", padx=22, pady=(2, 6))
         buttons.columnconfigure(0, weight=1)
         buttons.rowconfigure(0, weight=3)
         buttons.rowconfigure(1, weight=2)
@@ -226,7 +267,7 @@ class OrganizerApp(tk.Tk):
         BigButton(buttons, "撤销", self.undo, family=self.family).grid(row=2, column=0, sticky="nsew")
 
         search = tk.Frame(self, bg=BG)
-        search.grid(row=3, column=0, sticky="ew", padx=22, pady=(2, 4))
+        search.grid(row=4, column=0, sticky="ew", padx=22, pady=(2, 4))
         search.columnconfigure(0, weight=1)
 
         tk.Label(
@@ -282,7 +323,40 @@ class OrganizerApp(tk.Tk):
             wraplength=360,
             justify="left",
             anchor="w",
-        ).grid(row=4, column=0, sticky="ew", padx=22, pady=(0, 14))
+        ).grid(row=5, column=0, sticky="ew", padx=22, pady=(0, 14))
+
+    def _layout_choice(self, master: tk.Misc, text: str, layout: str) -> tk.Label:
+        label = tk.Label(
+            master,
+            text=text,
+            bg=CARD,
+            fg=WHITE,
+            font=self._font(11, "bold"),
+            pady=8,
+            cursor="hand2",
+        )
+        label.bind("<Button-1>", lambda _e, value=layout: self.set_layout(value))
+        return label
+
+    def _refresh_layout_buttons(self) -> None:
+        for value, label in self._layout_buttons.items():
+            selected = value == self.layout
+            label.configure(bg=ACCENT if selected else CARD, fg=INK if selected else WHITE)
+
+    def set_layout(self, layout: str) -> None:
+        if layout not in {LAYOUT_VERTICAL, LAYOUT_HORIZONTAL}:
+            return
+        self.layout = layout
+        save_layout(layout)
+        self._refresh_layout_buttons()
+        arranged = arrange_desktop_icons(
+            list_shortcuts(self.desktop),
+            list_folders(self.desktop),
+            layout=self.layout,
+        )
+        if arranged:
+            direction = "竖排" if layout == LAYOUT_VERTICAL else "横排"
+            self.status_var.set(f"已切换为{direction}。")
 
     def _first_run_shortcut(self) -> None:
         created = ensure_app_shortcut(self.desktop)
@@ -309,7 +383,7 @@ class OrganizerApp(tk.Tk):
             f"{files} 个文件 · {len(self.shortcuts)} 个快捷方式 · {len(self.folders)} 个文件夹"
         )
         if load_undo_log() is None:
-            self.status_var.set("文件按类型收纳；快捷方式在前，文件夹随后，组内按编辑日期排列。")
+            self.status_var.set("文件按类型收纳；快捷方式与应用在前，文件夹随后，组内按编辑日期排列。")
         else:
             self.status_var.set("可以继续整理，或撤销上次操作。")
 
@@ -325,7 +399,25 @@ class OrganizerApp(tk.Tk):
             moved = len(result.moved)
             failed = result.failed
         self.update_idletasks()
-        arranged = arrange_desktop_icons(list_shortcuts(self.desktop), list_folders(self.desktop))
+        shortcuts_now = list_shortcuts(self.desktop)
+        folders_now = list_folders(self.desktop)
+        # #region agent log
+        try:
+            public = Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop"
+            public_names = [p.name for p in public.iterdir()] if public.is_dir() else []
+            with open(r"c:\Users\weiyi\Documents\GitHub\desknize\.cursor\debug-f0ca45.log", "a", encoding="utf-8") as _f:
+                _f.write(json.dumps({"sessionId": "f0ca45", "runId": "pre-fix", "hypothesisId": "B,E", "location": "ui.py:confirm_organize", "message": "organize scan before arrange", "data": {"executable": sys.executable, "frozen": bool(getattr(sys, "frozen", False)), "desktop": str(self.desktop), "shortcuts": [p.name for p in shortcuts_now], "folders": [p.name for p in folders_now], "publicDesktop": public_names, "planCount": len(items)}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        # #endregion
+        arranged = arrange_desktop_icons(shortcuts_now, folders_now, layout=self.layout)
+        # #region agent log
+        try:
+            with open(r"c:\Users\weiyi\Documents\GitHub\desknize\.cursor\debug-f0ca45.log", "a", encoding="utf-8") as _f:
+                _f.write(json.dumps({"sessionId": "f0ca45", "runId": "pre-fix", "hypothesisId": "A", "location": "ui.py:confirm_organize", "message": "arrange result", "data": {"arranged": arranged, "shortcutCount": len(shortcuts_now), "folderCount": len(folders_now)}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        # #endregion
         if failed:
             lines = "；".join(f"{item.src.name}（{item.message}）" for item in failed)
             self.fail_var.set(f"{len(failed)} 项失败：{lines}")
@@ -357,7 +449,11 @@ class OrganizerApp(tk.Tk):
             self.fail_var.set(f"部分撤销失败：{lines}")
         else:
             self.fail_var.set("")
-        arrange_desktop_icons(list_shortcuts(self.desktop), list_folders(self.desktop))
+        arrange_desktop_icons(
+            list_shortcuts(self.desktop),
+            list_folders(self.desktop),
+            layout=self.layout,
+        )
         self.status_var.set(f"已撤销 {restored} 个文件。")
         self.refresh_plan()
 
@@ -399,5 +495,6 @@ class OrganizerApp(tk.Tk):
 
 
 def main() -> None:
+    enable_dpi_awareness()
     app = OrganizerApp()
     app.mainloop()
